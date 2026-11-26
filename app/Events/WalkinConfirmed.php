@@ -52,7 +52,7 @@ class WalkinConfirmed implements ShouldBroadcastNow
             'completed' => $this->completed,
             'message' => $this->completed
                 ? 'Walk-in confirmed. This package is now fully used.'
-                : "Walk-in confirmed. {$this->remainingDays} day(s) remaining.",
+                : "Walk-in confirmed. {$this->remainingDays} visit(s) remaining.",
         ];
     }
 }
