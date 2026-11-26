@@ -249,16 +249,32 @@ class PurchaseService
 
             if ($purchasable instanceof Package) {
                 $confirmedAt = $purchase->confirmed_at ?? Carbon::now();
-                $totalDays = (int) $purchasable->days * $purchase->quantity;
+                $expiredPurchases = PackagePurchase::where('user_id', $purchase->user_id)
+                    ->where('package_id', $purchasable->id)
+                    ->where('completed', false)
+                    ->where('remaining_days', '>', 0)
+                    ->where('valid_until', '<', $confirmedAt)
+                    ->lockForUpdate()
+                    ->get();
+
+                $carriedTotalDays = (int) $expiredPurchases->sum('total_days');
+                $carriedRemainingDays = (int) $expiredPurchases->sum('remaining_days');
+                $newPackageDays = (int) $purchasable->days * $purchase->quantity;
+                $totalDays = $carriedTotalDays + $newPackageDays;
+                $remainingDays = $carriedRemainingDays + $newPackageDays;
                 $validFrom = $confirmedAt;
                 $validUntil = (clone $confirmedAt)->addMonthsNoOverflow((int) $purchasable->validity_months);
+
+                foreach ($expiredPurchases as $expiredPurchase) {
+                    $expiredPurchase->update(['completed' => true]);
+                }
 
                 PackagePurchase::create([
                     'user_id' => $purchase->user_id,
                     'package_id' => $purchasable->id,
                     'purchase_id' => $purchase->id,
                     'total_days' => $totalDays,
-                    'remaining_days' => $totalDays,
+                    'remaining_days' => $remainingDays,
                     'valid_from' => $validFrom,
                     'valid_until' => $validUntil,
                     'completed' => false,
