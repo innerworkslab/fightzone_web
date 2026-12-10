@@ -249,32 +249,16 @@ class PurchaseService
 
             if ($purchasable instanceof Package) {
                 $confirmedAt = $purchase->confirmed_at ?? Carbon::now();
-                $expiredPurchases = PackagePurchase::where('user_id', $purchase->user_id)
-                    ->where('package_id', $purchasable->id)
-                    ->where('completed', false)
-                    ->where('remaining_days', '>', 0)
-                    ->where('valid_until', '<', $confirmedAt)
-                    ->lockForUpdate()
-                    ->get();
-
-                $carriedTotalDays = (int) $expiredPurchases->sum('total_days');
-                $carriedRemainingDays = (int) $expiredPurchases->sum('remaining_days');
-                $newPackageDays = (int) $purchasable->days * $purchase->quantity;
-                $totalDays = $carriedTotalDays + $newPackageDays;
-                $remainingDays = $carriedRemainingDays + $newPackageDays;
+                $totalDays = (int) $purchasable->days * $purchase->quantity;
                 $validFrom = $confirmedAt;
                 $validUntil = (clone $confirmedAt)->addMonthsNoOverflow((int) $purchasable->validity_months);
-
-                foreach ($expiredPurchases as $expiredPurchase) {
-                    $expiredPurchase->update(['completed' => true]);
-                }
 
                 PackagePurchase::create([
                     'user_id' => $purchase->user_id,
                     'package_id' => $purchasable->id,
                     'purchase_id' => $purchase->id,
                     'total_days' => $totalDays,
-                    'remaining_days' => $remainingDays,
+                    'remaining_days' => $totalDays,
                     'valid_from' => $validFrom,
                     'valid_until' => $validUntil,
                     'completed' => false,
@@ -311,6 +295,8 @@ class PurchaseService
                         'valid_until' => $validUntil,
                     ]);
                 }
+
+                $this->copyCourseLevelProgress($purchase, $courseLevelPurchase);
             }
 
             // Deduct points from user's balance (negative value)
@@ -412,6 +398,42 @@ class PurchaseService
         }
 
         return null;
+    }
+
+    private function copyCourseLevelProgress(Purchase $purchase, CourseLevelPurchase $courseLevelPurchase): void
+    {
+        $previousPurchaseIds = CourseLevelPurchase::where('user_id', $purchase->user_id)
+            ->where('course_level_id', $courseLevelPurchase->course_level_id)
+            ->where('id', '<', $courseLevelPurchase->id)
+            ->pluck('id');
+
+        if ($previousPurchaseIds->isEmpty()) {
+            return;
+        }
+
+        foreach ([
+            ['lesson_day_completions', 'lesson_day_id'],
+            ['lesson_day_video_completions', 'lesson_day_video_id'],
+        ] as [$table, $itemColumn]) {
+            $completionRows = DB::table($table)
+                ->whereIn('course_level_purchase_id', $previousPurchaseIds)
+                ->orderByDesc('completed_at')
+                ->get([$itemColumn, 'completed_at', 'created_at', 'updated_at'])
+                ->unique($itemColumn)
+                ->map(fn ($row) => [
+                    'course_level_purchase_id' => $courseLevelPurchase->id,
+                    $itemColumn => $row->{$itemColumn},
+                    'completed_at' => $row->completed_at,
+                    'created_at' => $row->created_at,
+                    'updated_at' => $row->updated_at,
+                ])
+                ->values()
+                ->all();
+
+            if ($completionRows !== []) {
+                DB::table($table)->insertOrIgnore($completionRows);
+            }
+        }
     }
 
     /**

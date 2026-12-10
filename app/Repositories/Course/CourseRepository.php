@@ -103,6 +103,7 @@ class CourseRepository implements CourseRepositoryInterface
         // Get course_level_purchases for validity & finished days
         $clpCollection = CourseLevelPurchase::where('user_id', $userId)
             ->whereIn('course_level_id', $courseLevelIds)
+            ->orderBy('id')
             ->get();
 
         $clpByLevel = $clpCollection->keyBy('course_level_id');
