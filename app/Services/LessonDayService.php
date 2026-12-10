@@ -477,6 +477,7 @@ class LessonDayService
         return CourseLevelPurchase::where('user_id', $userId)
             ->where('course_level_id', $courseLevelId)
             ->orderByDesc('valid_until')
+            ->orderByDesc('id')
             ->first();
     }
 
@@ -495,7 +496,28 @@ class LessonDayService
             $daysSinceStart = 0;
         }
 
-        return min($daysSinceStart + 1, $totalLessonDays);
+        $completedDayIds = LessonDayCompletion::where('course_level_purchase_id', $purchase->id)
+            ->pluck('lesson_day_id')
+            ->flip();
+
+        $orderedDayIds = LessonDay::where('course_level_id', $purchase->course_level_id)
+            ->orderBy('day_number')
+            ->pluck('id');
+
+        $resumeCount = 0;
+        foreach ($orderedDayIds as $dayId) {
+            if (! $completedDayIds->has($dayId)) {
+                break;
+            }
+
+            $resumeCount++;
+        }
+
+        if ($resumeCount < $totalLessonDays) {
+            $resumeCount++;
+        }
+
+        return min(max($daysSinceStart + 1, $resumeCount), $totalLessonDays);
     }
 
     private function applyCompletionFlagsToVideos($videos, CourseLevelPurchase $purchase): void
